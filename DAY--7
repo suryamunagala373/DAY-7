@@ -1,0 +1,166 @@
+import os
+import subprocess
+
+# =========================
+# FILE CONTENTS
+# =========================
+
+docker_compose = """
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: mydb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U user"]
+      interval: 5s
+      retries: 5
+
+  redis:
+    image: redis:7
+
+  app:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+
+  celery_worker:
+    build: .
+    command: celery -A app.celery worker --loglevel=info
+
+  flower:
+    image: mher/flower
+    command: celery --broker=redis://redis:6379 flower
+    ports:
+      - "5555:5555"
+
+  nginx:
+    image: nginx
+    ports:
+      - "80:80"
+
+  prometheus:
+    image: prom/prometheus
+    profiles: ["monitoring"]
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana
+    profiles: ["monitoring"]
+    ports:
+      - "3000:3000"
+"""
+
+dockerfile = """
+FROM python:3.10
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install -r requirements.txt
+COPY . .
+CMD ["python", "app.py"]
+"""
+
+requirements = """
+fastapi
+uvicorn
+celery
+redis
+psycopg2-binary
+"""
+
+app_py = """
+from fastapi import FastAPI
+from celery import Celery
+
+app = FastAPI()
+
+celery = Celery(__name__, broker="redis://redis:6379")
+
+@app.get("/")
+def home():
+    return {"message": "Running 🚀"}
+
+@celery.task
+def add(x, y):
+    return x + y
+"""
+
+nginx_conf = """
+events {}
+http {
+    server {
+        listen 80;
+        location / {
+            proxy_pass http://app:8000;
+        }
+    }
+}
+"""
+
+# =========================
+# CREATE FILES
+# =========================
+def create_files():
+    with open("docker-compose.yml", "w") as f:
+        f.write(docker_compose)
+
+    with open("Dockerfile", "w") as f:
+        f.write(dockerfile)
+
+    with open("requirements.txt", "w") as f:
+        f.write(requirements)
+
+    with open("app.py", "w") as f:
+        f.write(app_py)
+
+    with open("nginx.conf", "w") as f:
+        f.write(nginx_conf)
+
+    print("✅ All files created!")
+
+# =========================
+# RUN DOCKER
+# =========================
+def run_dev():
+    subprocess.run(["docker", "compose", "up", "--build"])
+
+def run_monitoring():
+    subprocess.run(["docker", "compose", "--profile", "monitoring", "up"])
+
+def stop():
+    subprocess.run(["docker", "compose", "down"])
+
+# =========================
+# MENU
+# =========================
+if __name__ == "__main__":
+    while True:
+        print("\n🚀 Docker Dev Environment Manager")
+        print("1. Create Files")
+        print("2. Run (Dev)")
+        print("3. Run with Monitoring")
+        print("4. Stop Containers")
+        print("5. Exit")
+
+        choice = input("Enter choice: ")
+
+        if choice == "1":
+            create_files()
+        elif choice == "2":
+            run_dev()
+        elif choice == "3":
+            run_monitoring()
+        elif choice == "4":
+            stop()
+        elif choice == "5":
+            break
+        else:
+            print("❌ Invalid choice")
